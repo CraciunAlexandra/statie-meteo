@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stație meteo</title>
+<style>
+  /* ====== Culori (deschis / întunecat) ====== */
+  :root {
+    color-scheme: light;
+    --bg:             #f4f5f7;
+    --surface-1:      #ffffff;
+    --border:         #e3e5e8;
+    --grid:           #eceef1;
+    --text-primary:   #191919;
+    --text-secondary: #666666;
+    --series-1:       #257de0;
+    --accent-soft:    rgba(37,125,224,.10);
+    --warn:           #b45309;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --bg:             #111214;
+      --surface-1:      #191919;
+      --border:         #2a2c30;
+      --grid:           #26282c;
+      --text-primary:   #efefef;
+      --text-secondary: #9c9c9c;
+      --series-1:       #338ced;
+      --accent-soft:    rgba(51,140,237,.14);
+      --warn:           #f59e0b;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text-primary);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 24px 20px 48px; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 24px; margin-bottom: 20px; }
+  h1 { font-size: 26px; margin: 0; letter-spacing: -.01em; }
+  h2 { font-size: 17px; margin: 0 0 12px; }
+  .muted { color: var(--text-secondary); }
+  .status { font-size: 14px; }
+  .status.err { color: var(--warn); }
+  .demo-banner {
+    background: var(--accent-soft); border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px 14px; margin-bottom: 18px; font-size: 14px;
+  }
+  .card {
+    background: var(--surface-1); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px;
+  }
+  section { margin-top: 26px; }
+
+  /* ====== Valori curente ====== */
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+  .tile .label { font-size: 13px; color: var(--text-secondary); }
+  .tile .value { font-size: 32px; font-weight: 650; letter-spacing: -.02em; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .tile .unit { font-size: 16px; font-weight: 500; color: var(--text-secondary); margin-left: 3px; }
+  .tile .sub { font-size: 13px; color: var(--text-secondary); margin-top: 2px; }
+  .photo-tile { display: flex; flex-direction: column; }
+  .photo-tile img { width: 100%; border-radius: 8px; margin-top: 8px; aspect-ratio: 4/3; object-fit: cover; background: var(--grid); }
+
+  /* ====== Filtre ====== */
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 9px; overflow: hidden; background: var(--surface-1); }
+  .seg button {
+    border: 0; background: transparent; color: var(--text-primary); padding: 7px 14px; font: inherit; font-size: 14px; cursor: pointer;
+  }
+  .seg button[aria-pressed="true"] { background: var(--series-1); color: #fff; }
+  .btn {
+    border: 1px solid var(--border); background: var(--surface-1); color: var(--text-primary);
+    border-radius: 9px; padding: 7px 14px; font: inherit; font-size: 14px; cursor: pointer;
+  }
+  .btn:hover { border-color: var(--series-1); }
+  input[type="date"], select {
+    border: 1px solid var(--border); background: var(--surface-1); color: var(--text-primary);
+    border-radius: 9px; padding: 6px 10px; font: inherit; font-size: 14px;
+  }
+
+  /* ====== Grafice ====== */
+  .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px; }
+  .chart-card h3 { font-size: 14px; font-weight: 600; margin: 0 0 6px; }
+  .chart-card h3 span { font-weight: 400; color: var(--text-secondary); }
+  .chart { position: relative; height: 190px; }
+  .chart svg { display: block; width: 100%; height: 100%; overflow: visible; }
+  .chart .axis text { fill: var(--text-secondary); font-size: 11px; }
+  .chart .gridline { stroke: var(--grid); stroke-width: 1; }
+  .chart .line { fill: none; stroke: var(--series-1); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .chart .area { fill: var(--accent-soft); stroke: none; }
+  .chart .cross { stroke: var(--text-secondary); stroke-width: 1; stroke-dasharray: 3 3; }
+  .chart .dot { fill: var(--series-1); stroke: var(--surface-1); stroke-width: 2; }
+  .chart .empty { fill: var(--text-secondary); font-size: 13px; }
+  .tip {
+    position: absolute; pointer-events: none; background: var(--surface-1); color: var(--text-primary);
+    border: 1px solid var(--border); border-radius: 8px; padding: 6px 9px; font-size: 12.5px; white-space: nowrap;
+    box-shadow: 0 4px 14px rgba(0,0,0,.12); transform: translate(-50%, -100%); margin-top: -10px; display: none;
+  }
+  .tip b { font-size: 14px; font-variant-numeric: tabular-nums; }
+
+  /* ====== Timelapse ====== */
+  .tl { display: grid; grid-template-columns: minmax(0, 640px) minmax(220px, 1fr); gap: 16px; }
+  @media (max-width: 760px) { .tl { grid-template-columns: 1fr; } }
+  .tl-frame { position: relative; background: #000; border-radius: 10px; overflow: hidden; aspect-ratio: 4/3; }
+  .tl-frame img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .tl-frame .stamp {
+    position: absolute; left: 10px; bottom: 10px; background: rgba(0,0,0,.6); color: #fff;
+    padding: 4px 9px; border-radius: 7px; font-size: 13px; font-variant-numeric: tabular-nums;
+  }
+  .tl-frame .none { position: absolute; inset: 0; display: grid; place-items: center; color: #bbb; font-size: 14px; text-align: center; padding: 20px; }
+  .tl-controls { display: flex; flex-direction: column; gap: 12px; }
+  .tl-controls label { font-size: 13px; color: var(--text-secondary); display: block; margin-bottom: 4px; }
+  input[type="range"] { width: 100%; accent-color: var(--series-1); }
+  .tl-info { font-size: 14px; }
+  .tl-info div { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px solid var(--grid); }
+  .tl-info div span:last-child { font-variant-numeric: tabular-nums; }
+
+  /* ====== Tabel ====== */
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 6px 10px; border-bottom: 1px solid var(--grid); }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--text-secondary); font-weight: 600; position: sticky; top: 0; background: var(--surface-1); }
+  .table-wrap { max-height: 420px; overflow: auto; }
+  footer { margin-top: 32px; font-size: 13px; color: var(--text-secondary); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <h1>Stație meteo</h1>
+    <div class="status muted" id="status">Se încarcă…</div>
+  </header>
+
+  <div class="demo-banner" id="demoBanner" hidden>
+    <b>Mod demonstrativ:</b> datele de mai jos sunt generate, nu sunt de la stație.
+    Completează <code>SUPABASE_URL</code> și <code>SUPABASE_KEY</code> în fișier ca să vezi datele reale.
+  </div>
+
+  <!-- Valori curente -->
+  <div class="tiles">
+    <div class="card tile"><div class="label">Temperatură</div><div class="value"><span id="vTemp">–</span><span class="unit">°C</span></div><div class="sub" id="sTemp">&nbsp;</div></div>
+    <div class="card tile"><div class="label">Umiditate</div><div class="value"><span id="vHum">–</span><span class="unit">%</span></div><div class="sub" id="sHum">&nbsp;</div></div>
+    <div class="card tile"><div class="label">Presiune (nivelul mării)</div><div class="value"><span id="vPres">–</span><span class="unit">hPa</span></div><div class="sub" id="sPres">&nbsp;</div></div>
+    <div class="card tile"><div class="label">Grad de înnorare</div><div class="value"><span id="vClouds">–</span><span class="unit">%</span></div><div class="sub" id="sClouds">&nbsp;</div></div>
+    <div class="card tile"><div class="label">Intensitate luminoasă</div><div class="value"><span id="vLux">–</span><span class="unit">lux</span></div><div class="sub" id="sLux">&nbsp;</div></div>
+    <div class="card tile photo-tile">
+      <div class="label">Ultima poză a cerului</div>
+      <img id="lastPhoto" alt="Ultima poză a cerului făcută de stație">
+      <div class="sub" id="sPhoto">&nbsp;</div>
+    </div>
+  </div>
+
+  <!-- Grafice -->
+  <section>
+    <div class="toolbar">
+      <h2 style="margin:0 8px 0 0">Evoluție</h2>
+      <div class="seg" role="group" aria-label="Interval">
+        <button data-range="24" aria-pressed="true">Ultimele 24 h</button>
+        <button data-range="168" aria-pressed="false">Ultimele 7 zile</button>
+      </div>
+      <button class="btn" id="tableToggle" aria-expanded="false">Vezi tabelul</button>
+    </div>
+    <div class="charts" id="charts"></div>
+    <div class="card table-wrap" id="tableWrap" hidden style="margin-top:12px"></div>
+  </section>
+
+  <!-- Timelapse -->
+  <section>
+    <h2>Timelapse – cerul zilei</h2>
+    <div class="card tl">
+      <div class="tl-frame">
+        <img id="tlImg" alt="Cadru din timelapse">
+        <div class="stamp" id="tlStamp" hidden></div>
+        <div class="none" id="tlNone">Nu există poze pentru ziua aleasă.</div>
+      </div>
+      <div class="tl-controls">
+        <div>
+          <label for="tlDate">Ziua</label>
+          <input type="date" id="tlDate">
+        </div>
+        <div style="display:flex; gap:8px">
+          <button class="btn" id="tlPlay" style="flex:1">▶ Pornește</button>
+          <select id="tlSpeed" aria-label="Viteză">
+            <option value="400">Lent</option>
+            <option value="180" selected>Normal</option>
+            <option value="80">Rapid</option>
+          </select>
+        </div>
+        <div>
+          <label for="tlSlider">Cadru <span id="tlCount"></span></label>
+          <input type="range" id="tlSlider" min="0" max="0" value="0">
+        </div>
+        <div class="tl-info" id="tlInfo"></div>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    Date: ESP32-S3 cu BME280 și BH1750 · salvate în Supabase · pagina se actualizează automat la fiecare 2 minute.
+  </footer>
+</div>
+
+<script>
+/* ===================== DE COMPLETAT ===================== */
+const SUPABASE_URL = "https://ttukhcfejsfxqusjkkdg.supabase.co";      // Project URL, fără "/" la final
+const SUPABASE_KEY = "sb_publishable_8ZoeJA0bwFQVQADEyzTAsg_nfQy3nt-";
+const BUCKET = "sky";
+/* ======================================================== */
+
+const DEMO = SUPABASE_URL.includes("xxxx");
+const REFRESH_MS = 2 * 60 * 1000;
+const GAP_MS = 25 * 60 * 1000;   // dacă lipsesc date mai mult de 25 min, linia se întrerupe
+
+const METRICS = [
+  { key: "temp",   name: "Temperatură",          unit: "°C",  dec: 1 },
+  { key: "hum",    name: "Umiditate",            unit: "%",   dec: 0 },
+  { key: "pres",   name: "Presiune",             unit: "hPa", dec: 1 },
+  { key: "clouds", name: "Grad de înnorare",     unit: "%",   dec: 0, min: 0, max: 100 },
+  { key: "lux",    name: "Intensitate luminoasă", unit: "lux", dec: 0, min: 0 },
+];
+
+const $ = id => document.getElementById(id);
+const fmtTime = d => d.toLocaleTimeString("ro-RO", { hour: "2-digit", minute: "2-digit" });
+const fmtDay  = d => d.toLocaleDateString("ro-RO", { day: "numeric", month: "short" });
+const fmtFull = d => d.toLocaleString("ro-RO", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const fmtNum  = (v, dec) => v == null || isNaN(v) ? "–" : Number(v).toLocaleString("ro-RO", { minimumFractionDigits: dec, maximumFractionDigits: dec });
+const photoUrl = p => DEMO ? demoPhoto(p) : `${SUPABASE_URL}/storage/v1/object/public/${BUCKET}/${p}`;
+
+/* ---------------- Supabase ---------------- */
+async function sb(path) {
+  const headers = { apikey: SUPABASE_KEY };
+  if (!SUPABASE_KEY.startsWith("sb_")) headers.Authorization = "Bearer " + SUPABASE_KEY;
+  const r = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, { headers });
+  if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
+  return r.json();
+}
+
+// Supabase întoarce maximum 1000 de rânduri pe cerere, așa că citim pe pagini.
+async function fetchRange(fromDate, toDate, extra = "") {
+  if (DEMO) return demoRows(fromDate, toDate, extra);
+  const cols = "created_at,temp,hum,pres,lux,clouds,photo";
+  let q = `readings?select=${cols}&created_at=gte.${encodeURIComponent(fromDate.toISOString())}`;
+  if (toDate) q += `&created_at=lt.${encodeURIComponent(toDate.toISOString())}`;
+  q += extra + "&order=created_at.asc";
+  const all = [];
+  for (let offset = 0; ; offset += 1000) {
+    const page = await sb(`${q}&limit=1000&offset=${offset}`);
+    all.push(...page);
+    if (page.length < 1000) break;
+  }
+  return all.map(r => ({ ...r, t: new Date(r.created_at) }));
+}
+
+/* ---------------- Valori curente ---------------- */
+function renderTiles(rows) {
+  const last = rows[rows.length - 1];
+  if (!last) return;
+  const ago = Math.round((Date.now() - last.t) / 60000);
+  $("status").textContent = `Ultima măsurătoare: ${fmtFull(last.t)} (acum ${ago} min)`;
+  $("status").classList.toggle("err", ago > 30);
+  if (ago > 30) $("status").textContent += " – stația pare oprită";
+
+  // comparație cu acum ~1 oră
+  const hourAgo = [...rows].reverse().find(r => last.t - r.t >= 55 * 60000);
+  const trend = (key, dec, unit) => {
+    if (!hourAgo || last[key] == null || hourAgo[key] == null) return "&nbsp;";
+    const d = last[key] - hourAgo[key];
+    const arrow = Math.abs(d) < Math.pow(10, -dec) ? "→" : d > 0 ? "↑" : "↓";
+    return `${arrow} ${d > 0 ? "+" : ""}${fmtNum(d, dec)} ${unit} față de acum 1 h`;
+  };
+  $("vTemp").textContent = fmtNum(last.temp, 1);   $("sTemp").innerHTML = trend("temp", 1, "°C");
+  $("vHum").textContent = fmtNum(last.hum, 0);     $("sHum").innerHTML = trend("hum", 0, "%");
+  $("vPres").textContent = fmtNum(last.pres, 1);   $("sPres").innerHTML = trend("pres", 1, "hPa");
+  $("vLux").textContent = fmtNum(last.lux, 0);     $("sLux").innerHTML = last.lux > 20000 ? "Soare puternic" : last.lux > 2000 ? "Lumină de zi" : last.lux > 10 ? "Lumină slabă" : "Întuneric";
+  $("vClouds").textContent = fmtNum(last.clouds, 0);
+  $("sClouds").innerHTML = last.clouds == null ? "Noaptea nu se calculează" : oktaText(last.clouds);
+
+  const withPhoto = [...rows].reverse().find(r => r.photo);
+  if (withPhoto) {
+    $("lastPhoto").src = photoUrl(withPhoto.photo);
+    $("sPhoto").textContent = fmtFull(withPhoto.t);
+  }
+}
+
+function oktaText(p) {
+  const okta = Math.round(p / 12.5);
+  const words = ["Senin", "Aproape senin", "Puțini nori", "Parțial noros", "Jumătate acoperit",
+                 "Mai mult noros", "Noros", "Aproape acoperit", "Complet acoperit"];
+  return `${words[okta]} · ${okta}/8 okta`;
+}
+
+/* ---------------- Grafice (SVG) ---------------- */
+function niceTicks(min, max, count = 4) {
+  const span = max - min || 1;
+  const step0 = span / count;
+  const mag = Math.pow(10, Math.floor(Math.log10(step0)));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= step0);
+  const ticks = [];
+  for (let v = Math.ceil(min / step) * step; v <= max + 1e-9; v += step) ticks.push(+v.toFixed(10));
+  return ticks;
+}
+
+function drawChart(el, rows, m, from, to) {
+  const W = el.clientWidth, H = el.clientHeight;
+  const pad = { l: 46, r: 10, t: 10, b: 24 };
+  const pts = rows.filter(r => r[m.key] != null && !isNaN(r[m.key]));
+  const ns = "http://www.w3.org/2000/svg";
+  el.innerHTML = "";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", `${m.name}, grafic în timp`);
+  el.appendChild(svg);
+  const add = (tag, attrs, parent = svg) => {
+    const n = document.createElementNS(ns, tag);
+    for (const k in attrs) n.setAttribute(k, attrs[k]);
+    parent.appendChild(n);
+    return n;
+  };
+
+  if (!pts.length) {
+    add("text", { x: W / 2, y: H / 2, "text-anchor": "middle", class: "empty" }).textContent = "Nu există date în acest interval";
+    return;
+  }
+
+  let lo = m.min ?? Math.min(...pts.map(p => p[m.key]));
+  let hi = m.max ?? Math.max(...pts.map(p => p[m.key]));
+  if (m.min == null || m.max == null) {
+    const padY = (hi - lo) * 0.12 || 1;
+    if (m.min == null) lo -= padY;
+    if (m.max == null) hi += padY;
+  }
+  const ticks = niceTicks(lo, hi);
+  lo = Math.min(lo, ticks[0]); hi = Math.max(hi, ticks[ticks.length - 1]);
+
+  const x = t => pad.l + (t - from) / (to - from) * (W - pad.l - pad.r);
+  const y = v => pad.t + (1 - (v - lo) / (hi - lo)) * (H - pad.t - pad.b);
+
+  // grilă + axa Y
+  const ax = add("g", { class: "axis" });
+  ticks.forEach(v => {
+    add("line", { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: "gridline" }, ax);
+    const tx = add("text", { x: pad.l - 8, y: y(v) + 4, "text-anchor": "end" }, ax);
+    tx.textContent = fmtNum(v, Math.abs(ticks[1] - ticks[0]) < 1 ? 1 : 0);
+  });
+
+  // axa X: ore pentru 24 h, zile pentru 7 zile
+  const spanH = (to - from) / 3600000;
+  const stepH = spanH <= 26 ? (W < 420 ? 6 : 3) : (W < 520 ? 48 : 24);
+  const first = new Date(from); first.setMinutes(0, 0, 0);
+  if (stepH >= 24) first.setHours(0);
+  else first.setHours(Math.ceil(first.getHours() / stepH) * stepH);
+  for (let t = first.getTime(); t <= to; t += stepH * 3600000) {
+    if (t < from) continue;
+    const d = new Date(t);
+    const tx = add("text", { x: x(t), y: H - 6, "text-anchor": "middle" }, ax);
+    tx.textContent = stepH >= 24 ? fmtDay(d) : fmtTime(d);
+  }
+
+  // linia, întreruptă unde lipsesc date
+  const segs = [];
+  let cur = [];
+  pts.forEach((p, i) => {
+    if (i && p.t - pts[i - 1].t > GAP_MS) { segs.push(cur); cur = []; }
+    cur.push(p);
+  });
+  segs.push(cur);
+  const baseY = y(lo);
+  segs.forEach(s => {
+    const d = s.map((p, i) => `${i ? "L" : "M"}${x(p.t).toFixed(1)},${y(p[m.key]).toFixed(1)}`).join("");
+    if (s.length > 1) add("path", { d: `${d}L${x(s[s.length - 1].t).toFixed(1)},${baseY}L${x(s[0].t).toFixed(1)},${baseY}Z`, class: "area" });
+    add("path", { d, class: "line" });
+  });
+
+  // hover: linie verticală + punct + tooltip
+  const cross = add("line", { class: "cross", y1: pad.t, y2: H - pad.b, visibility: "hidden" });
+  const dot = add("circle", { r: 4.5, class: "dot", visibility: "hidden" });
+  const tip = document.createElement("div");
+  tip.className = "tip";
+  el.appendChild(tip);
+  const hit = add("rect", { x: pad.l, y: 0, width: W - pad.l - pad.r, height: H, fill: "transparent" });
+
+  const move = ev => {
+    const rect = svg.getBoundingClientRect();
+    const px = (ev.touches ? ev.touches[0].clientX : ev.clientX) - rect.left;
+    const t = from + (px - pad.l) / (W - pad.l - pad.r) * (to - from);
+    let best = pts[0];
+    for (const p of pts) if (Math.abs(p.t - t) < Math.abs(best.t - t)) best = p;
+    const cx = x(best.t), cy = y(best[m.key]);
+    cross.setAttribute("x1", cx); cross.setAttribute("x2", cx); cross.setAttribute("visibility", "visible");
+    dot.setAttribute("cx", cx); dot.setAttribute("cy", cy); dot.setAttribute("visibility", "visible");
+    tip.innerHTML = `<b>${fmtNum(best[m.key], m.dec)} ${m.unit}</b><br><span class="muted">${fmtFull(best.t)}</span>`;
+    tip.style.display = "block";
+    tip.style.left = Math.min(Math.max(cx, 70), W - 70) + "px";
+    tip.style.top = cy + "px";
+  };
+  const leave = () => { cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); tip.style.display = "none"; };
+  hit.addEventListener("mousemove", move);
+  hit.addEventListener("touchmove", move, { passive: true });
+  hit.addEventListener("mouseleave", leave);
+  hit.addEventListener("touchend", leave);
+}
+
+let rangeHours = 24;
+let chartRows = [];
+let chartFrom = 0, chartTo = 0;
+
+function renderCharts() {
+  const box = $("charts");
+  if (!box.children.length) {
+    METRICS.forEach(m => {
+      const c = document.createElement("div");
+      c.className = "card chart-card";
+      c.innerHTML = `<h3>${m.name} <span>(${m.unit})</span></h3><div class="chart" id="chart-${m.key}"></div>`;
+      box.appendChild(c);
+    });
+  }
+  METRICS.forEach(m => drawChart($(`chart-${m.key}`), chartRows, m, chartFrom, chartTo));
+  if (!$("tableWrap").hidden) renderTable();
+}
+
+function renderTable() {
+  const rows = [...chartRows].reverse();
+  $("tableWrap").innerHTML = `<table>
+    <thead><tr><th>Data și ora</th>${METRICS.map(m => `<th>${m.name} (${m.unit})</th>`).join("")}</tr></thead>
+    <tbody>${rows.map(r => `<tr><td>${fmtFull(r.t)}</td>${METRICS.map(m => `<td>${fmtNum(r[m.key], m.dec)}</td>`).join("")}</tr>`).join("")}</tbody>
+  </table>`;
+}
+
+async function loadCharts() {
+  chartTo = Date.now();
+  chartFrom = chartTo - rangeHours * 3600000;
+  chartRows = await fetchRange(new Date(chartFrom));
+  renderCharts();
+  renderTiles(chartRows);
+}
+
+/* ---------------- Timelapse ---------------- */
+let frames = [], frameIdx = 0, timer = null;
+
+function localDayBounds(dateStr) {
+  const [y, mo, d] = dateStr.split("-").map(Number);
+  const start = new Date(y, mo - 1, d);
+  const end = new Date(y, mo - 1, d + 1);
+  return [start, end];
+}
+
+async function loadTimelapse() {
+  stopPlay();
+  const [start, end] = localDayBounds($("tlDate").value);
+  frames = (await fetchRange(start, end, "&photo=not.is.null")).filter(r => r.photo);
+  frames.forEach(f => { f.img = new Image(); f.img.src = photoUrl(f.photo); });  // preîncărcare
+  $("tlSlider").max = Math.max(0, frames.length - 1);
+  $("tlNone").hidden = frames.length > 0;
+  $("tlImg").hidden = !frames.length;
+  $("tlStamp").hidden = !frames.length;
+  showFrame(0);
+}
+
+function showFrame(i) {
+  frameIdx = i;
+  $("tlSlider").value = i;
+  $("tlCount").textContent = frames.length ? `${i + 1} / ${frames.length}` : "";
+  const f = frames[i];
+  if (!f) { $("tlInfo").innerHTML = ""; return; }
+  $("tlImg").src = f.img.src;
+  $("tlStamp").textContent = fmtTime(f.t);
+  $("tlInfo").innerHTML = `
+    <div><span class="muted">Ora</span><span>${fmtTime(f.t)}</span></div>
+    <div><span class="muted">Înnorare</span><span>${fmtNum(f.clouds, 0)} %</span></div>
+    <div><span class="muted">Temperatură</span><span>${fmtNum(f.temp, 1)} °C</span></div>
+    <div><span class="muted">Lumină</span><span>${fmtNum(f.lux, 0)} lux</span></div>`;
+}
+
+function startPlay() {
+  if (!frames.length) return;
+  if (frameIdx >= frames.length - 1) showFrame(0);
+  $("tlPlay").textContent = "❚❚ Pauză";
+  timer = setInterval(() => {
+    if (frameIdx >= frames.length - 1) { stopPlay(); return; }
+    showFrame(frameIdx + 1);
+  }, +$("tlSpeed").value);
+}
+function stopPlay() {
+  clearInterval(timer); timer = null;
+  $("tlPlay").textContent = "▶ Pornește";
+}
+
+/* ---------------- Mod demonstrativ ---------------- */
+function demoRows(from, to, extra) {
+  const end = to ? Math.min(+to, Date.now()) : Date.now();
+  const rows = [];
+  const step = 10 * 60000;
+  for (let t = Math.ceil(+from / step) * step; t < end; t += step) {
+    const d = new Date(t);
+    const h = d.getHours() + d.getMinutes() / 60;
+    const day = Math.max(0, Math.sin((h - 7.5) / 9 * Math.PI));          // zi 7:30–16:30
+    const clouds = Math.min(100, Math.max(0, 55 + 40 * Math.sin(t / 2.3e7) + 10 * Math.sin(t / 3e6)));
+    const lux = Math.round(day * (25000 - clouds * 200) + (day > 0 ? 50 : 0));
+    rows.push({
+      t: d, created_at: d.toISOString(),
+      temp: +(2 + 5 * day + 2 * Math.sin(t / 8.64e7 * 2) - clouds * 0.01).toFixed(2),
+      hum: +(78 - 18 * day + clouds * 0.1).toFixed(1),
+      pres: +(1018 + 6 * Math.sin(t / 1.6e8)).toFixed(1),
+      lux, clouds: day > 0.05 ? +clouds.toFixed(1) : null,
+      photo: day > 0.05 ? `${t}|${clouds.toFixed(0)}|${day.toFixed(2)}` : null,
+    });
+  }
+  return rows;
+}
+const demoCache = {};
+function demoPhoto(p) {
+  if (demoCache[p]) return demoCache[p];
+  const [t, clouds, day] = p.split("|").map(Number);
+  const c = document.createElement("canvas");
+  c.width = 320; c.height = 240;
+  const g = c.getContext("2d");
+  const sky = g.createLinearGradient(0, 0, 0, 240);
+  const k = 0.35 + 0.65 * day;
+  sky.addColorStop(0, `rgb(${40 * k},${110 * k},${210 * k})`);
+  sky.addColorStop(1, `rgb(${150 * k},${195 * k},${240 * k})`);
+  g.fillStyle = sky; g.fillRect(0, 0, 320, 240);
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const n = Math.round(clouds / 4);
+  const drift = (t / 60000) % 400;
+  for (let i = 0; i < n; i++) {
+    const cx = ((rnd() * 520 + drift * (0.6 + rnd() * 0.6)) % 520) - 100;
+    const cy = rnd() * 220;
+    const r = 18 + rnd() * 34;
+    const v = Math.round(255 * k - rnd() * 40);
+    g.fillStyle = `rgba(${v},${v},${v},0.85)`;
+    for (let j = 0; j < 4; j++) { g.beginPath(); g.arc(cx + j * r * 0.6, cy + (j % 2) * r * 0.3, r * (0.7 + (j % 2) * 0.3), 0, 7); g.fill(); }
+  }
+  return (demoCache[p] = c.toDataURL("image/jpeg", 0.8));
+}
+
+/* ---------------- Pornire ---------------- */
+async function refresh() {
+  try {
+    await loadCharts();
+  } catch (e) {
+    $("status").textContent = "Nu pot citi datele: " + e.message;
+    $("status").classList.add("err");
+  }
+}
+
+document.querySelectorAll(".seg button").forEach(b => b.addEventListener("click", () => {
+  document.querySelectorAll(".seg button").forEach(x => x.setAttribute("aria-pressed", x === b));
+  rangeHours = +b.dataset.range;
+  refresh();
+}));
+$("tableToggle").addEventListener("click", () => {
+  const show = $("tableWrap").hidden;
+  $("tableWrap").hidden = !show;
+  $("tableToggle").setAttribute("aria-expanded", show);
+  $("tableToggle").textContent = show ? "Ascunde tabelul" : "Vezi tabelul";
+  if (show) renderTable();
+});
+$("tlPlay").addEventListener("click", () => timer ? stopPlay() : startPlay());
+$("tlSpeed").addEventListener("change", () => { if (timer) { stopPlay(); startPlay(); } });
+$("tlSlider").addEventListener("input", e => { stopPlay(); showFrame(+e.target.value); });
+$("tlDate").addEventListener("change", () => loadTimelapse().catch(e => { $("tlNone").textContent = "Eroare: " + e.message; $("tlNone").hidden = false; }));
+
+let resizeTimer;
+window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(renderCharts, 150); });
+
+const today = new Date();
+$("tlDate").value = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+$("tlDate").max = $("tlDate").value;
+$("demoBanner").hidden = !DEMO;
+
+refresh();
+loadTimelapse().catch(e => { $("tlNone").textContent = "Eroare: " + e.message; });
+setInterval(refresh, REFRESH_MS);
+</script>
+</body>
+</html>
